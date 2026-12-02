@@ -11,6 +11,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.audio.storage import LocalAudioStorage, build_session_prefix
 from app.models.engagement import EngagementEvent, EngagementTurn
 from app.models.session import Session, SessionStatus, TranscriptEntry, SpeakerRole
 
@@ -316,3 +317,140 @@ class TestAdaptiveAPI:
         assert "adaptive" in data[0]
         assert data[0]["adaptive"]["active"] is True
         assert data[0]["adaptive"]["actions"][0]["action"] == "acknowledge_effort"
+
+
+@pytest.fixture
+def audio_root(tmp_path, monkeypatch):
+    """Point session audio storage at a temp folder."""
+    storage = LocalAudioStorage(str(tmp_path))
+
+    async def _storage():
+        return storage
+
+    monkeypatch.setattr("app.api.sessions.get_audio_storage", _storage)
+    return tmp_path
+
+
+async def _add_session(db_session: AsyncSession, agent_id: str, **kwargs) -> str:
+    session = Session(
+        id=uuid.uuid4(),
+        agent_id=uuid.UUID(agent_id),
+        status=kwargs.pop("status", SessionStatus.COMPLETED),
+        participant_id="p-001",
+        **kwargs,
+    )
+    db_session.add(session)
+    await db_session.commit()
+    return str(session.id)
+
+
+async def _add_recording(root, study_id: str, agent_id: str, session_id: str):
+    prefix = build_session_prefix(
+        study_id=uuid.UUID(study_id),
+        agent_id=uuid.UUID(agent_id),
+        participant_id="p-001",
+        session_id=uuid.UUID(session_id),
+    )
+    await LocalAudioStorage(str(root)).write_bytes(f"{prefix}/session_user.wav", b"RIFF")
+    return root / prefix
+
+
+class TestDeleteSessions:
+    async def test_delete_session(self, client: AsyncClient, session_with_transcript):
+        study_id, agent_id, session_id = session_with_transcript
+        base = f"/api/studies/{study_id}/agents/{agent_id}/sessions"
+        resp = await client.delete(f"{base}/{session_id}")
+        assert resp.status_code == 204
+        assert (await client.get(f"{base}/{session_id}")).status_code == 404
+
+    async def test_delete_selected_sessions(
+        self, client: AsyncClient, db_session: AsyncSession, study_agent
+    ):
+        study_id, agent_id = study_agent
+        ids = [await _add_session(db_session, agent_id) for _ in range(3)]
+        base = f"/api/studies/{study_id}/agents/{agent_id}/sessions"
+        resp = await client.post(f"{base}/delete", json={"session_ids": ids[:2]})
+        assert resp.status_code == 204
+        remaining = [s["id"] for s in (await client.get(base)).json()]
+        assert remaining == [ids[2]]
+
+    async def test_active_session_is_kept(
+        self, client: AsyncClient, db_session: AsyncSession, study_agent
+    ):
+        study_id, agent_id = study_agent
+        session_id = await _add_session(db_session, agent_id, status=SessionStatus.ACTIVE)
+        base = f"/api/studies/{study_id}/agents/{agent_id}/sessions"
+        resp = await client.delete(f"{base}/{session_id}")
+        assert resp.status_code == 409
+        assert (await client.get(f"{base}/{session_id}")).status_code == 200
+
+    async def test_unknown_id_deletes_nothing(
+        self, client: AsyncClient, db_session: AsyncSession, study_agent
+    ):
+        study_id, agent_id = study_agent
+        session_id = await _add_session(db_session, agent_id)
+        base = f"/api/studies/{study_id}/agents/{agent_id}/sessions"
+        resp = await client.post(
+            f"{base}/delete", json={"session_ids": [session_id, str(uuid.uuid4())]}
+        )
+        assert resp.status_code == 404
+        assert (await client.get(f"{base}/{session_id}")).status_code == 200
+
+    async def test_empty_selection_rejected(self, client: AsyncClient, study_agent):
+        study_id, agent_id = study_agent
+        resp = await client.post(
+            f"/api/studies/{study_id}/agents/{agent_id}/sessions/delete",
+            json={"session_ids": []},
+        )
+        assert resp.status_code == 422
+
+    async def test_delete_removes_recordings(
+        self, client: AsyncClient, db_session: AsyncSession, study_agent, audio_root
+    ):
+        study_id, agent_id = study_agent
+        session_id = await _add_session(db_session, agent_id, audio_recording_enabled=True)
+        folder = await _add_recording(audio_root, study_id, agent_id, session_id)
+        resp = await client.delete(
+            f"/api/studies/{study_id}/agents/{agent_id}/sessions/{session_id}"
+        )
+        assert resp.status_code == 204
+        assert not folder.exists()
+
+    async def test_session_kept_when_recordings_cannot_be_deleted(
+        self, client: AsyncClient, db_session: AsyncSession, study_agent, monkeypatch
+    ):
+        study_id, agent_id = study_agent
+        session_id = await _add_session(db_session, agent_id, audio_recording_enabled=True)
+
+        class _BrokenStorage:
+            async def delete_prefix(self, prefix):
+                raise OSError("bucket unreachable")
+
+        async def _storage():
+            return _BrokenStorage()
+
+        monkeypatch.setattr("app.api.sessions.get_audio_storage", _storage)
+        base = f"/api/studies/{study_id}/agents/{agent_id}/sessions"
+        resp = await client.delete(f"{base}/{session_id}")
+        assert resp.status_code == 502
+        assert (await client.get(f"{base}/{session_id}")).status_code == 200
+
+    async def test_agent_delete_removes_recordings(
+        self, client: AsyncClient, db_session: AsyncSession, study_agent, audio_root
+    ):
+        study_id, agent_id = study_agent
+        session_id = await _add_session(db_session, agent_id, audio_recording_enabled=True)
+        folder = await _add_recording(audio_root, study_id, agent_id, session_id)
+        resp = await client.delete(f"/api/studies/{study_id}/agents/{agent_id}")
+        assert resp.status_code == 204
+        assert not folder.exists()
+
+    async def test_study_delete_removes_recordings(
+        self, client: AsyncClient, db_session: AsyncSession, study_agent, audio_root
+    ):
+        study_id, agent_id = study_agent
+        session_id = await _add_session(db_session, agent_id, audio_recording_enabled=True)
+        folder = await _add_recording(audio_root, study_id, agent_id, session_id)
+        resp = await client.delete(f"/api/studies/{study_id}")
+        assert resp.status_code == 204
+        assert not folder.exists()

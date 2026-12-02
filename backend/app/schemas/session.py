@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.models.session import SessionStatus, SpeakerRole
 
@@ -43,6 +43,10 @@ class SessionRead(BaseModel):
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class SessionDeleteRequest(BaseModel):
+    session_ids: list[UUID] = Field(min_length=1)
 
 
 class AudioTurnRead(BaseModel):

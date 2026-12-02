@@ -46,6 +46,7 @@ export default function SessionListPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [deleting, setDeleting] = useState(false);
   const [toast, showToast] = useToast();
 
   // Filters
@@ -134,6 +135,33 @@ export default function SessionListPage() {
       else next.add(id);
       return next;
     });
+  };
+
+  const handleDeleteSelected = async () => {
+    if (!studyId || !agentId) return;
+    // Selection survives filter changes, so only delete rows the researcher can see.
+    const ids = allIds.filter((id) => selected.has(id));
+    if (ids.length === 0) return;
+    const noun = ids.length === 1 ? "session" : "sessions";
+    if (
+      !confirm(
+        `Permanently delete ${ids.length} ${noun}? Their transcripts, engagement data and audio recordings will be removed. This can't be undone.`
+      )
+    ) {
+      return;
+    }
+    setDeleting(true);
+    try {
+      await sessions.deleteMany(studyId, agentId, ids);
+      setSelected(new Set());
+      showToast(`Deleted ${ids.length} ${noun}`, "success");
+      await fetchSessions();
+      sessions.stats(studyId, agentId).then(setStats).catch(() => {});
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Failed to delete sessions", "warning");
+    } finally {
+      setDeleting(false);
+    }
   };
 
   if (loading) {
@@ -345,6 +373,16 @@ export default function SessionListPage() {
               <span className="text-xs text-gray-500">
                 {selected.size} selected
               </span>
+            )}
+            {someSelected && (
+              <button
+                type="button"
+                onClick={handleDeleteSelected}
+                disabled={deleting}
+                className="btn-danger !py-1.5 !px-3 !text-xs"
+              >
+                {deleting ? "Deleting…" : "Delete selected"}
+              </button>
             )}
             <ExportMenu
               studyId={studyId!}

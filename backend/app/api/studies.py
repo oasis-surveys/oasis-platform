@@ -9,8 +9,10 @@ from loguru import logger
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.sessions import delete_recordings
 from app.database import get_db
 from app.models.agent import Agent, AgentStatus
+from app.models.session import Session
 from app.models.study import Study
 from app.schemas.study import StudyCreate, StudyList, StudyRead, StudyUpdate
 
@@ -117,4 +119,12 @@ async def delete_study(study_id: UUID, db: AsyncSession = Depends(get_db)):
     study = await db.get(Study, study_id)
     if not study:
         raise HTTPException(status_code=404, detail="Study not found")
+    recorded = await db.scalar(
+        select(Session.id)
+        .join(Agent, Session.agent_id == Agent.id)
+        .where(Agent.study_id == study_id, Session.audio_recording_enabled.is_(True))
+        .limit(1)
+    )
+    if recorded:
+        await delete_recordings(f"studies/{study_id}")
     await db.delete(study)
