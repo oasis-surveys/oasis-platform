@@ -178,10 +178,16 @@ class S3AudioStorage(AudioStorageBackend):
                 objects = page.get("Contents") or []
                 if not objects:
                     continue
-                client.delete_objects(
+                resp = client.delete_objects(
                     Bucket=self._bucket,
                     Delete={"Objects": [{"Key": o["Key"]} for o in objects]},
                 )
+                # per-object failures come back in the response, boto doesn't raise
+                errors = resp.get("Errors") or []
+                if errors:
+                    raise RuntimeError(
+                        f"S3 could not delete {len(errors)} object(s): {errors[0].get('Code')}"
+                    )
 
         await asyncio.to_thread(_delete)
 

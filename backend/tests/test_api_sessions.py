@@ -384,6 +384,17 @@ class TestDeleteSessions:
         assert resp.status_code == 409
         assert (await client.get(f"{base}/{session_id}")).status_code == 200
 
+    async def test_connected_session_is_kept(
+        self, client: AsyncClient, db_session: AsyncSession, study_agent, fake_redis
+    ):
+        study_id, agent_id = study_agent
+        session_id = await _add_session(db_session, agent_id)
+        await fake_redis.sadd("oasis:active_sessions", session_id)
+        base = f"/api/studies/{study_id}/agents/{agent_id}/sessions"
+        resp = await client.post(f"{base}/delete", json={"session_ids": [session_id]})
+        assert resp.status_code == 409
+        assert (await client.get(f"{base}/{session_id}")).status_code == 200
+
     async def test_unknown_id_deletes_nothing(
         self, client: AsyncClient, db_session: AsyncSession, study_agent
     ):

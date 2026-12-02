@@ -23,6 +23,7 @@ from app.models.agent import Agent
 from app.models.engagement import AdaptiveAction, EngagementEvent, EngagementTurn
 from app.models.session import Session, SessionStatus, TranscriptEntry
 from app.realtime import publish_transcript_event
+from app.session_manager import get_active_session_ids
 from app.audio.storage import build_session_prefix, get_audio_storage
 from app.schemas.session import (
     AdaptiveActionRead,
@@ -720,12 +721,16 @@ async def delete_recordings(prefix: str) -> None:
 
 
 async def _delete_sessions(sessions: list[Session], agent: Agent, db: AsyncSession) -> None:
-    if any(s.status == SessionStatus.ACTIVE for s in sessions):
-        raise HTTPException(status_code=409, detail="End active sessions before deleting them")
+    # terminated sessions can stay connected and write their audio on close
+    connected = set(await get_active_session_ids())
+    if any(s.status == SessionStatus.ACTIVE or str(s.id) in connected for s in sessions):
+        raise HTTPException(
+            status_code=409,
+            detail="Live sessions can't be deleted. End them and wait for the participant to disconnect.",
+        )
     for s in sessions:
         if s.audio_recording_enabled:
             await delete_recordings(_session_audio_prefix(s, agent))
-    # Transcripts and engagement rows go with the session through ON DELETE CASCADE.
     await db.execute(delete(Session).where(Session.id.in_([s.id for s in sessions])))
     await db.commit()
     logger.info(f"Deleted {len(sessions)} session(s) of agent {agent.id}")

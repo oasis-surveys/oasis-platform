@@ -188,11 +188,15 @@ Same auth as the rest of the admin API (session cookie when `AUTH_ENABLED=true`)
 |--------|------|---------|
 | `GET` | `/api/studies/{study_id}/agents/{agent_id}/sessions/{session_id}/audio` | JSON manifest |
 | `GET` | `/api/studies/{study_id}/agents/{agent_id}/sessions/{session_id}/audio/{filename}` | Download `session_user.wav` or `session_agent.wav` |
+| `DELETE` | `/api/studies/{study_id}/agents/{agent_id}/sessions/{session_id}` | Delete the session, its transcript and its recordings |
+| `POST` | `/api/studies/{study_id}/agents/{agent_id}/sessions/delete` | Same for several sessions; body `{"session_ids": [...]}` |
 
-The session detail page in the dashboard calls these endpoints when `audio_recording_enabled` is true.
+The session detail page calls the two `GET` endpoints when `audio_recording_enabled` is true. The delete endpoints work for every session, recorded or not.
 
 ---
 
 ## Consent and retention
 
 Raw audio is identifiable data in most jurisdictions. Use it only with consent wording that covers voice recording, a defined retention period, and access controls on the bucket or disk. The transcript alone may be enough for some studies; audio is optional per agent for that reason.
+
+Deleting a session in the dashboard removes its recordings along with the transcript. Deleting an agent or study removes the recordings of all its sessions. Recordings are deleted first. If that fails, OASIS keeps the session and returns an error. On S3 that needs `s3:ListBucket` and `s3:DeleteObject` (both in the policy above). With bucket versioning on, S3 keeps the older versions after a delete, so add a lifecycle rule that expires noncurrent versions if your retention policy requires it.

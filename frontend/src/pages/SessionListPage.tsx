@@ -139,7 +139,7 @@ export default function SessionListPage() {
 
   const handleDeleteSelected = async () => {
     if (!studyId || !agentId) return;
-    // Selection survives filter changes, so only delete rows the researcher can see.
+    // selection sticks around across filter changes, only delete visible rows
     const ids = allIds.filter((id) => selected.has(id));
     if (ids.length === 0) return;
     const noun = ids.length === 1 ? "session" : "sessions";

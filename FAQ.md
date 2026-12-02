@@ -20,6 +20,7 @@ Things people ask. Updated when new ones come in.
 - [What templates ship with OASIS?](#what-templates-ship-with-oasis)
 - [Why are new agents active by default? Can I make them draft instead?](#why-are-new-agents-active-by-default-can-i-make-them-draft-instead)
 - [Where does my data go?](#where-does-my-data-go)
+- [How do I delete interview data?](#how-do-i-delete-interview-data)
 - [Can I use this for phone interviews?](#can-i-use-this-for-phone-interviews)
 - [How many concurrent interviews can it handle?](#how-many-concurrent-interviews-can-it-handle)
 - [What server specs do I need for cloud deployment?](#what-server-specs-do-i-need-for-cloud-deployment)
@@ -308,11 +309,27 @@ Existing agents keep their current status (the change only affects newly created
 <details>
 <summary><strong>Where does my data go?</strong></summary>
 
-OASIS stores everything in your own PostgreSQL database. Transcripts, session metadata, participant IDs, all local.
+OASIS stores everything in your own PostgreSQL database. Transcripts, session metadata, participant IDs, all local. Audio recordings, if you turn them on for an agent, go to local disk or your own S3 bucket (see [docs/AUDIO_RECORDING.md](docs/AUDIO_RECORDING.md)).
 
 The only data that leaves your infrastructure is what gets sent to external AI providers (audio/text going to the LLM, STT, or TTS API). If you use fully self-hosted models, nothing leaves your network. If you use cloud APIs, data goes to whichever provider you configured.
 
 For OpenAI specifically, you can route those calls through the EU regional endpoint so customer content stays in the EEA, see [Can I keep my data in the EU when using OpenAI?](#can-i-keep-my-data-in-the-eu-when-using-openai).
+
+</details>
+
+<details>
+<summary><strong>How do I delete interview data?</strong></summary>
+
+From the dashboard. Open a session and click Delete, or tick several sessions on the sessions page and click Delete selected. That removes the transcript, engagement metrics and audio recordings for those sessions. It can't be undone, so export first if you need a copy.
+
+A few things to know:
+
+- Live sessions can't be deleted. End them first (Terminate on the session page). Terminate doesn't disconnect the participant, so if they're still on the page, deleting works once they leave.
+- If OASIS can't delete a session's recordings, for example because the S3 credentials lack `s3:DeleteObject`, it keeps the whole session and shows an error. You won't end up with a deleted transcript and leftover audio.
+- A participant link (`?pid=...`) stays marked as used after its session is deleted, so the participant can't start over. Click Release next to it in the agent's participant identifiers list if you want them to.
+- Deleting an agent or a study deletes all its sessions and recordings too.
+
+OASIS doesn't touch copies it doesn't manage: database backups, older object versions in an S3 bucket with versioning on, or files you exported. Your retention policy has to cover those separately.
 
 </details>
 
