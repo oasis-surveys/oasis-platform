@@ -3,7 +3,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { useParams, Link } from "react-router-dom";
+import { useParams, Link, useNavigate } from "react-router-dom";
 import {
   sessions,
   getAuthToken,
@@ -109,6 +109,8 @@ export default function SessionDetailPage() {
   const [isLive, setIsLive] = useState(false);
   const [liveStatus, setLiveStatus] = useState<string>("connecting");
   const [terminating, setTerminating] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const navigate = useNavigate();
   const [audioManifest, setAudioManifest] = useState<SessionAudioManifest | null>(null);
   const [engagement, setEngagement] = useState<EngagementSummary | null>(null);
   const ws = useRef<WebSocket | null>(null);
@@ -244,6 +246,28 @@ export default function SessionDetailPage() {
     }
   };
 
+  const handleDelete = async () => {
+    if (!studyId || !agentId || !sessionId) return;
+    if (
+      !confirm(
+        "Permanently delete this session? Its transcript, engagement data and audio recordings will be removed. This can't be undone."
+      )
+    ) {
+      return;
+    }
+    setDeleting(true);
+    try {
+      await sessions.delete(studyId, agentId, sessionId);
+      navigate(`/studies/${studyId}/agents/${agentId}/sessions`);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "Failed to delete session",
+        "warning"
+      );
+      setDeleting(false);
+    }
+  };
+
   const showLiveBadge =
     isLive && (liveStatus === "connected" || liveStatus === "connecting");
 
@@ -351,6 +375,16 @@ export default function SessionDetailPage() {
             >
               <DownloadIcon /> JSON
             </button>
+            {session.status !== "active" && (
+              <button
+                type="button"
+                onClick={handleDelete}
+                disabled={deleting}
+                className="btn-danger !py-1.5 !px-3 !text-xs"
+              >
+                {deleting ? "Deleting…" : "Delete"}
+              </button>
+            )}
           </div>
         </div>
 

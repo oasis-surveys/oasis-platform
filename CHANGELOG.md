@@ -4,6 +4,19 @@ All notable changes to OASIS are tracked here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), with date-based
 sections, versions are added retroactively when a release is cut.
 
+## 2026-12-02
+
+### Added
+
+- Delete sessions from the dashboard, one at a time on the session page or
+  several at once from the sessions list. Transcripts, engagement data and
+  audio recordings go with them (#30).
+
+### Fixed
+
+- Deleting an agent or study now also deletes its audio recordings. They
+  used to stay on disk or in S3.
+
 ## 2026-07-11
 
 ### Added

@@ -12,8 +12,10 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.sessions import delete_recordings
 from app.database import get_db
 from app.models.agent import Agent, AgentModality, AgentStatus, ParticipantIdMode, PipelineType
+from app.models.session import Session
 from app.models.study import Study
 from app.providers.validate import validate_agent_pipeline_config
 from app.schemas.agent import AgentCreate, AgentList, AgentRead, AgentUpdate
@@ -171,4 +173,11 @@ async def delete_agent(
     agent = await db.get(Agent, agent_id)
     if not agent or agent.study_id != study_id:
         raise HTTPException(status_code=404, detail="Agent not found")
+    recorded = await db.scalar(
+        select(Session.id)
+        .where(Session.agent_id == agent_id, Session.audio_recording_enabled.is_(True))
+        .limit(1)
+    )
+    if recorded:
+        await delete_recordings(f"studies/{study_id}/agents/{agent_id}")
     await db.delete(agent)

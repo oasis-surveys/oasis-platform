@@ -14,7 +14,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from loguru import logger
-from sqlalchemy import func, select, case
+from sqlalchemy import case, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -23,6 +23,7 @@ from app.models.agent import Agent
 from app.models.engagement import AdaptiveAction, EngagementEvent, EngagementTurn
 from app.models.session import Session, SessionStatus, TranscriptEntry
 from app.realtime import publish_transcript_event
+from app.session_manager import get_active_session_ids
 from app.audio.storage import build_session_prefix, get_audio_storage
 from app.schemas.session import (
     AdaptiveActionRead,
@@ -30,6 +31,7 @@ from app.schemas.session import (
     EngagementSummaryRead,
     EngagementTurnRead,
     SessionAudioManifestRead,
+    SessionDeleteRequest,
     SessionDetailRead,
     SessionRead,
     AudioTurnRead,
@@ -696,3 +698,70 @@ async def terminate_session(
     logger.info(
         f"Session {session_id} terminated by admin after {duration:.1f}s"
     )
+
+
+# ── Delete sessions ───────────────────────────────────────────────────────────
+
+async def delete_recordings(prefix: str) -> None:
+    """Delete stored audio under a prefix, or raise so the caller keeps its rows."""
+    storage = await get_audio_storage()
+    if not storage:
+        raise HTTPException(
+            status_code=503,
+            detail="Audio storage is not configured, so the recordings can't be deleted",
+        )
+    try:
+        await storage.delete_prefix(prefix)
+    except Exception as exc:
+        logger.error(f"Deleting recordings under {prefix} failed: {exc}")
+        raise HTTPException(
+            status_code=502,
+            detail="Couldn't delete the audio recordings, so nothing was deleted",
+        )
+
+
+async def _delete_sessions(sessions: list[Session], agent: Agent, db: AsyncSession) -> None:
+    # terminated sessions can stay connected and write their audio on close
+    connected = set(await get_active_session_ids())
+    if any(s.status == SessionStatus.ACTIVE or str(s.id) in connected for s in sessions):
+        raise HTTPException(
+            status_code=409,
+            detail="Live sessions can't be deleted. End them and wait for the participant to disconnect.",
+        )
+    for s in sessions:
+        if s.audio_recording_enabled:
+            await delete_recordings(_session_audio_prefix(s, agent))
+    await db.execute(delete(Session).where(Session.id.in_([s.id for s in sessions])))
+    await db.commit()
+    logger.info(f"Deleted {len(sessions)} session(s) of agent {agent.id}")
+
+
+@router.post("/delete", status_code=204)
+async def delete_sessions(
+    study_id: UUID,
+    agent_id: UUID,
+    body: SessionDeleteRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """Permanently delete sessions with their transcripts, metrics and recordings."""
+    agent = await _get_agent_or_404(study_id, agent_id, db)
+    ids = set(body.session_ids)
+    result = await db.execute(
+        select(Session).where(Session.agent_id == agent_id, Session.id.in_(ids))
+    )
+    sessions = list(result.scalars().all())
+    if len(sessions) != len(ids):
+        raise HTTPException(status_code=404, detail="Session not found")
+    await _delete_sessions(sessions, agent, db)
+
+
+@router.delete("/{session_id}", status_code=204)
+async def delete_session(
+    study_id: UUID,
+    agent_id: UUID,
+    session_id: UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    """Permanently delete a session with its transcript, metrics and recordings."""
+    session, agent = await _get_session_with_agent(study_id, agent_id, session_id, db)
+    await _delete_sessions([session], agent, db)

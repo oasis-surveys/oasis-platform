@@ -731,6 +731,18 @@ export const sessions = {
       { method: "POST" }
     ),
 
+  delete: (studyId: string, agentId: string, sessionId: string) =>
+    request<void>(
+      `/studies/${studyId}/agents/${agentId}/sessions/${sessionId}`,
+      { method: "DELETE" }
+    ),
+
+  deleteMany: (studyId: string, agentId: string, sessionIds: string[]) =>
+    request<void>(`/studies/${studyId}/agents/${agentId}/sessions/delete`, {
+      method: "POST",
+      body: JSON.stringify({ session_ids: sessionIds }),
+    }),
+
   getAudioManifest: (studyId: string, agentId: string, sessionId: string) =>
     request<SessionAudioManifest>(
       `/studies/${studyId}/agents/${agentId}/sessions/${sessionId}/audio`

@@ -103,3 +103,25 @@ async def test_agent_tts_stopped_resumes_user_capture():
     assert mgr._user_capturing is False
     await mgr.on_agent_tts_stopped()
     assert mgr._user_capturing is True
+
+
+async def test_s3_delete_raises_on_refused_objects(monkeypatch):
+    from app.audio.storage import S3AudioStorage
+
+    class _Paginator:
+        def paginate(self, **kwargs):
+            return [{"Contents": [{"Key": "rec/s/session_user.wav"}]}]
+
+    class _Client:
+        def get_paginator(self, name):
+            return _Paginator()
+
+        def delete_objects(self, **kwargs):
+            return {"Errors": [{"Key": "rec/s/session_user.wav", "Code": "AccessDenied"}]}
+
+    storage = S3AudioStorage(
+        bucket="b", prefix="rec", region="eu-west-1", access_key_id="", secret_access_key=""
+    )
+    monkeypatch.setattr(storage, "_client", lambda: _Client())
+    with pytest.raises(RuntimeError, match="AccessDenied"):
+        await storage.delete_prefix("s")
